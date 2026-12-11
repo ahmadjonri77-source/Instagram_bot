@@ -29,32 +29,20 @@ const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 // yt-dlp shunday desa, bu xato emas — postda haqiqatan video yo'q
 const NO_VIDEO = /no video|no media|unsupported url/i;
 const TOO_BIG = /larger than max-filesize/i;
-
-// YouTube'da ovozli mp4 faqat 360p — shuning uchun H.264 video va m4a ovoz alohida olinib, mp4 ga birlashtiriladi
-// (Telegram VP9/AV1 ni hamma qurilmada o'ynatmaydi)
-const YOUTUBE = /youtube\.com|youtu\.be/i;
-const YOUTUBE_FORMAT = 'bv*[ext=mp4][vcodec^=avc][height<=1080]+ba[ext=m4a]/b[ext=mp4]';
+const IG_POST = /instagram\.com\/p\//i;
+// Yosh/mintaqa bo'yicha cheklangan yoki yopiq kontent — qayta urinish foyda bermaydi
+const RESTRICTED = /isn't available to everyone|certain audiences|age-restricted|inappropriate for some users|account is private/i;
 
 @Injectable()
 export class DownloaderService implements OnModuleDestroy {
     private readonly logger = new Logger(DownloaderService.name);
     private readonly redis: Redis;
     private readonly cookieArgs: string[];
-    private readonly youtubeCookieArgs: string[];
-    private readonly youtubeProxyArgs: string[];
 
     constructor(config: ConfigService) {
         // Netscape formatidagi cookie fayli — Instagram rasmlari va 429 cheklovi uchun kerak
         const cookies = config.get<string>('COOKIES_FILE');
         this.cookieArgs = cookies ? ['--cookies', cookies] : [];
-        // YouTube server IP'larini bloklaydi — alohida (bot uchun ochilgan) akkaunt cookie'lari kerak.
-        // Instagram cookie'lari bilan aralashmasligi uchun alohida fayl.
-        const ytCookies = config.get<string>('YOUTUBE_COOKIES_FILE');
-        this.youtubeCookieArgs = ytCookies ? ['--cookies', ytCookies] : this.cookieArgs;
-        // Uy kompyuteridagi proxy (masalan socks5://100.x.y.z:1080) — YouTube uy IP'sini bloklamaydi.
-        // Faqat YouTube uchun: qolgan platformalar va Telegram to'g'ridan-to'g'ri ishlaydi.
-        const ytProxy = config.get<string>('YOUTUBE_PROXY');
-        this.youtubeProxyArgs = ytProxy ? ['--proxy', ytProxy] : [];
 
         this.redis = new Redis({
             host: config.get<string>('REDIS_HOST', '127.0.0.1'),
@@ -74,9 +62,8 @@ export class DownloaderService implements OnModuleDestroy {
         return Number(res?.[1]?.[1] ?? 0);
     }
 
-    async download(url: string): Promise<{ dir: string; files: MediaFile[]; tooBig?: boolean }> {
+    async download(url: string): Promise<{ dir: string; files: MediaFile[]; tooBig?: boolean; restricted?: boolean }> {
         const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dl-'));
-        const isYoutube = YOUTUBE.test(url);
         const ytdlp = (format: string) => this.run('yt-dlp', [
             '-f', format,
             '--ignore-errors',
@@ -86,12 +73,31 @@ export class DownloaderService implements OnModuleDestroy {
             '--max-filesize', '50M',
             '--socket-timeout', '30',
             '--merge-output-format', 'mp4',
-            ...(isYoutube ? [...this.youtubeCookieArgs, ...this.youtubeProxyArgs] : this.cookieArgs),
+            ...this.cookieArgs,
             '-o', path.join(dir, '%(id)s.%(ext)s'),
             url,
         ], 180_000);
 
-        const yt = await ytdlp(isYoutube ? YOUTUBE_FORMAT : 'best[ext=mp4]');
+        const gallerydl = () => this.run('gallery-dl', [
+            '-D', dir,
+            '--no-part',
+            '--no-mtime',
+            // 50 MB dan katta video tashlab ketiladi — keyin yt-dlp "juda katta" deb aniqlaydi
+            '--filesize-max', '50M',
+            ...this.cookieArgs,
+            url,
+        ], 120_000);
+
+        // Instagram post (/p/): asosan rasm yoki karusel. gallery-dl birinchi —
+        // rasmli postda yt-dlp'ni behuda ishga tushirmaymiz, karuseldagi rasm+videoni ham to'liq oladi
+        // (yt-dlp karuseldan faqat videolarni olardi, rasmlar tushib qolardi).
+        if (IG_POST.test(url)) {
+            await gallerydl();
+            const files = await this.collect(dir);
+            if (files.length > 0) return { dir, files };
+        }
+
+        const yt = await ytdlp('best[ext=mp4]');
         let files = await this.collect(dir);
 
         // yt-dlp katta faylni jimgina tashlab ketadi (exit 0). Past sifatga o'tish yordam bermaydi:
@@ -100,15 +106,14 @@ export class DownloaderService implements OnModuleDestroy {
             return { dir, files, tooBig: true };
         }
 
-        // Video topilmadi — rasmli post bo'lishi mumkin, gallery-dl bilan urinib ko'ramiz
-        if (files.length === 0) {
-            await this.run('gallery-dl', [
-                '-D', dir,
-                '--no-part',
-                '--no-mtime',
-                ...this.cookieArgs,
-                url,
-            ], 120_000);
+        // Cheklangan kontent: gallery-dl ham ololmaydi, retry ham yordam bermaydi
+        if (files.length === 0 && yt.error && RESTRICTED.test(yt.error)) {
+            return { dir, files, restricted: true };
+        }
+
+        // Video topilmadi — rasmli post bo'lishi mumkin (post uchun gallery-dl yuqorida ishlagan)
+        if (files.length === 0 && !IG_POST.test(url)) {
+            await gallerydl();
             files = await this.collect(dir);
         }
 

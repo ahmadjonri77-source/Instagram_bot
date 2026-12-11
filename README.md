@@ -1,6 +1,6 @@
 # insta-bot
 
-Instagram, TikTok, Pinterest, Facebook va YouTube Shorts havolalaridan video/rasmlarni yuklab beradigan Telegram bot.
+Instagram, TikTok, Pinterest va Facebook havolalaridan video/rasmlarni yuklab beradigan Telegram bot.
 
 ## Talablar
 
@@ -15,7 +15,6 @@ REDIS_HOST=127.0.0.1   # ixtiyoriy
 REDIS_PORT=6379        # ixtiyoriy
 COOKIES_FILE=...       # ixtiyoriy, Netscape formatidagi cookie fayli
 YOUTUBE_COOKIES_FILE=... # ixtiyoriy, YouTube uchun alohida akkaunt cookie'lari (server IP bloklanganda)
-YOUTUBE_PROXY=...      # ixtiyoriy, YouTube uchun proxy, masalan socks5://100.x.y.z:1080 (uy kompyuteri)
 ADMIN_ID=...           # ixtiyoriy, xatolar shu odamga yuboriladi
 CHANNEL_ID=...         # ixtiyoriy, yuklanganlar shu kanalga ham tashlanadi
 ```

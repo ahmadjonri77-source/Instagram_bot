@@ -1,4 +1,4 @@
-export type Platform = 'instagram' | 'tiktok' | 'pinterest' | 'facebook' | 'youtube';
+export type Platform = 'instagram' | 'tiktok' | 'pinterest' | 'facebook';
 
 export interface ParsedLink {
   platform: Platform;
@@ -12,6 +12,12 @@ const PATTERNS: { platform: Platform; regex: RegExp; key: (m: RegExpMatchArray) 
     platform: 'instagram',
     regex: /https?:\/\/(?:www\.)?instagram\.com\/(?:p|reel|reels|tv)\/([\w-]+)/i,
     key: (m) => `ig:${m[1]}`,
+  },
+  {
+    // Ulashish havolasi: instagram.com/share/xxx (yoki /share/reel/xxx) — resolveLink haqiqiy /reel/ ga aylantiradi
+    platform: 'instagram',
+    regex: /https?:\/\/(?:www\.)?instagram\.com\/share\/(?:(?:reel|p)\/)?([\w-]+)/i,
+    key: (m) => `ig:s:${m[1]}`,
   },
   {
     platform: 'tiktok',
@@ -46,12 +52,6 @@ const PATTERNS: { platform: Platform; regex: RegExp; key: (m: RegExpMatchArray) 
     regex: /https?:\/\/(?:fb\.watch|(?:www\.|m\.|web\.)?facebook\.com\/share\/[vrp])\/([\w-]+)/i,
     key: (m) => `fb:s:${m[1]}`,
   },
-  {
-    // Faqat Shorts — oddiy YouTube videolar odatda 50 MB dan katta
-    platform: 'youtube',
-    regex: /https?:\/\/(?:www\.|m\.)?youtube\.com\/shorts\/([\w-]{11})/i,
-    key: (m) => `yt:${m[1]}`,
-  },
 ];
 
 export function parseLink(text: string): ParsedLink | null {
@@ -60,4 +60,23 @@ export function parseLink(text: string): ParsedLink | null {
     if (m) return { platform: p.platform, url: m[0], cacheKey: p.key(m) };
   }
   return null;
+}
+
+// Instagram share havolasini redirect orqali haqiqiy post havolasiga aylantiradi.
+// Shunda kesh kaliti oddiy `ig:<shortcode>` bo'ladi. Aniqlab bo'lmasa — havola o'zgarishsiz qaytadi.
+export async function resolveLink(link: ParsedLink): Promise<ParsedLink> {
+  if (!link.cacheKey.startsWith('ig:s:')) return link;
+  try {
+    const res = await fetch(link.url, {
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const location = res.headers.get('location');
+    const resolved = location ? parseLink(location) : null;
+    if (resolved && !resolved.cacheKey.startsWith('ig:s:')) return resolved;
+  } catch {
+    // tarmoq xatosi — share havolasining o'zi bilan davom etamiz
+  }
+  return link;
 }

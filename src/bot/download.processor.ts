@@ -44,6 +44,9 @@ export class DownloadProcessor extends WorkerHost {
         await tg.sendMessage(chatId, 'Video juda katta (50 MB dan ortiq) — Telegram bot orqali yuborib bo\'lmaydi.', {
           reply_parameters: { message_id: replyToMessageId },
         });
+      } else if (result.restricted) {
+        // Cheklangan kontent jimgina e'tiborsiz qoldiriladi — na userga, na guruhga, na adminga xabar
+        this.logger.warn(`${url}: cheklangan kontent, e'tiborsiz qoldirildi`);
       } else if (result.files.length === 0) {
         await tg.sendMessage(chatId, 'Bu postda media topilmadi.', {
           reply_parameters: { message_id: replyToMessageId },

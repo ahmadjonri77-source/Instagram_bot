@@ -4,7 +4,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { Telegraf } from 'telegraf';
 import { DownloaderService } from '../downloader/downloader.service.js';
-import { parseLink } from './links.js';
+import { parseLink, resolveLink } from './links.js';
 import { sendMedia } from './media.js';
 
 @Injectable()
@@ -28,18 +28,22 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     this.bot.start((ctx) =>
-      ctx.reply(' Assalomu Aleykum Hurmatli Mizoj😊\nInstagram, Facebook yoki YouTube Shorts linkini yuboring.✅\n '),
+      ctx.reply(' Assalomu Aleykum Hurmatli Mizoj😊\nInstagram yoki Facebook linkini yuboring.✅\n '),
     );
 
     this.bot.on('text', async (ctx) => {
-      const link = parseLink(ctx.message.text);
-      if (!link) {
+      const parsed = parseLink(ctx.message.text);
+      if (!parsed) {
+        // YouTube linklariga umuman javob bermaymiz
+        if (/youtube\.com|youtu\.be/i.test(ctx.message.text)) return;
         // Guruhda javob yozmaymiz, faqat shaxsiy chatda
         if (ctx.chat.type === 'private') {
-          await ctx.reply('Instagram, Facebook yoki YouTube Shorts linkini yuboring.');
+          await ctx.reply('Instagram yoki Facebook linkini yuboring.');
         }
         return; // guruhda link topilmasa — jim turamiz
       }
+
+      const link = await resolveLink(parsed);
 
       // 1. Cache
       const cached = await this.downloader.getCached(link.cacheKey);
